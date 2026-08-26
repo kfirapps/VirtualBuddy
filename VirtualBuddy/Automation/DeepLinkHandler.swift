@@ -82,6 +82,8 @@ final class DeepLinkHandler {
 
     @MainActor
     final class ActionRunner {
+        private lazy var logger = Logger(subsystem: kShellAppSubsystem, category: String(describing: Self.self))
+
         private let settingsContainer: VBSettingsContainer
         private let updateController: SoftwareUpdateController
         private let library: VMLibraryController
@@ -102,18 +104,29 @@ final class DeepLinkHandler {
         func run(_ action: DeepLinkAction) async {
             do {
                 switch action {
+                case .authorize:
+                    break
                 case .open(let params):
                     try openVM(named: params.name, options: nil)
                 case .boot(let params):
                     var effectiveOptions = params.options ?? VMSessionOptions.default
                     effectiveOptions.autoBoot = true
-                    try openVM(named: params.name, options: effectiveOptions)
+                    effectiveOptions.allowsUserInteraction = false
+                    try await bootVM(named: params.name, options: effectiveOptions)
                 case .stop(let params):
                     try await stopVM(named: params.name)
+                case .forceStop(let params):
+                    try await forceStopVM(named: params.name)
+                case .reconnectNetwork(let params):
+                    try reconnectNetwork(forVMNamed: params.name)
+                case .restart(let params):
+                    guard params.force else {
+                        throw Failure("Automated restart requires explicit force authorization.")
+                    }
+                    try await forceRestartVM(named: params.name)
                 }
             } catch {
-                let alert = NSAlert(error: error)
-                alert.runModal()
+                logger.error("Deep link action failed: \(error, privacy: .public)")
             }
         }
 
@@ -121,6 +134,23 @@ final class DeepLinkHandler {
             let vm = try getVM(named: name)
 
             sessionManager.launch(vm, library: library, options: options)
+        }
+
+        func bootVM(named name: String, options: VMSessionOptions) async throws {
+            let vm = try getVM(named: name)
+
+            guard let controller = library.activeController(for: vm.id) else {
+                sessionManager.launch(vm, library: library, options: options)
+                return
+            }
+
+            switch controller.state {
+            case .idle, .stopped:
+                controller.options = options
+                try await controller.start()
+            default:
+                throw Failure("Can't boot virtual machine \(name.wrappedInSmartQuotes) because it's already active.")
+            }
         }
 
         func stopVM(named name: String) async throws {
@@ -132,6 +162,46 @@ final class DeepLinkHandler {
             default:
                 try await controller.stop()
             }
+        }
+
+        func forceStopVM(named name: String) async throws {
+            let controller = try getController(forVMNamed: name)
+
+            switch controller.state {
+            case .idle, .stopped:
+                throw Failure("Can't force-stop virtual machine \(name.wrappedInSmartQuotes) because it's not running.")
+            default:
+                try await controller.forceStop()
+            }
+        }
+
+        func reconnectNetwork(forVMNamed name: String) throws {
+            let controller = try getController(forVMNamed: name)
+            try controller.reconnectNetwork()
+        }
+
+        func forceRestartVM(named name: String) async throws {
+            let vm = try getVM(named: name)
+
+            if let controller = library.activeController(for: vm.id) {
+                switch controller.state {
+                case .idle, .stopped:
+                    break
+                default:
+                    try await controller.forceStop()
+                }
+
+                var options = VMSessionOptions.default
+                options.allowsUserInteraction = false
+                controller.options = options
+                try await controller.start()
+                return
+            }
+
+            var options = VMSessionOptions.default
+            options.autoBoot = true
+            options.allowsUserInteraction = false
+            sessionManager.launch(vm, library: library, options: options)
         }
 
         func getVM(named name: String) throws -> VBVirtualMachine {

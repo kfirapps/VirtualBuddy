@@ -56,6 +56,8 @@ public final class VirtualMachineSessionUI: ObservableObject {
             /// we must ensure that the VM is not currently running/paused, otherwise changing the options won't have any effect.
             /// If the VM is currently not in a state where options can be changed, then the user will be prompted to shut it down before doing so.
             guard controller.canStart else {
+                guard newOptions.allowsUserInteraction else { return }
+
                 let alert = NSAlert()
                 alert.messageText = "Virtual Machine Already in Use"
                 alert.informativeText = "\"\(virtualMachine.name)\" is already in use. Please shut down the virtual machine before starting it with the new options."

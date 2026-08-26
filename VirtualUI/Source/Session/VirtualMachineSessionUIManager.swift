@@ -30,7 +30,11 @@ public final class VirtualMachineSessionUIManager: ObservableObject {
 
     public func launch(_ vm: VBVirtualMachine, library: VMLibraryController, options: VMSessionOptions?) {
         guard !vm.needsInstall else {
-            recoverInstallation(for: vm, library: library)
+            if options?.allowsUserInteraction != false {
+                recoverInstallation(for: vm, library: library)
+            } else {
+                logger.error("Refusing non-interactive launch of \(vm.name, privacy: .public) because installation is incomplete.")
+            }
             return
         }
 
