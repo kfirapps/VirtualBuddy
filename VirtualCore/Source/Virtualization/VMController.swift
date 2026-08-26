@@ -34,16 +34,20 @@ public struct VMSessionOptions: Hashable, Codable {
     @DecodableDefault.False
     public var autoBoot = false
 
+    @DecodableDefault.True
+    public var allowsUserInteraction = true
+
     /// Used when restoring from a previously-saved state.
     public var stateRestorationPackageURL: URL?
 
     public static let `default` = VMSessionOptions()
 
-    public init(bootInRecoveryMode: Bool = false, bootInDFUMode: Bool = false, bootOnInstallDevice: Bool = false, autoBoot: Bool = false, stateRestorationPackageURL: URL? = nil) {
+    public init(bootInRecoveryMode: Bool = false, bootInDFUMode: Bool = false, bootOnInstallDevice: Bool = false, autoBoot: Bool = false, allowsUserInteraction: Bool = true, stateRestorationPackageURL: URL? = nil) {
         self.bootInRecoveryMode = bootInRecoveryMode
         self.bootInDFUMode = bootInDFUMode
         self.bootOnInstallDevice = bootOnInstallDevice
         self.autoBoot = autoBoot
+        self.allowsUserInteraction = allowsUserInteraction
         self.stateRestorationPackageURL = stateRestorationPackageURL
 
         resolveMutuallyExclusiveOptions()
@@ -169,7 +173,7 @@ public final class VMController: ObservableObject {
 
     public func start() async throws {
         // Check for MAC address collisions with running VMs before changing state.
-        guard await resolveMACAddressConflictsIfNeeded() else { return }
+        guard try await resolveMACAddressConflictsIfNeeded() else { return }
 
         state = .starting(nil)
 
@@ -184,11 +188,17 @@ public final class VMController: ObservableObject {
                 }
                 virtualMachineModel = updatedModel
                 if didResize {
-                    presentDiskResizeCompletedAlert()
+                    if options.allowsUserInteraction {
+                        presentDiskResizeCompletedAlert()
+                    } else {
+                        logger.notice("Disk image expansion completed during non-interactive startup.")
+                    }
                 }
             } catch {
                 logger.warning("Failed to resize disk images: \(error, privacy: .public)")
-                presentDiskResizeError(error)
+                if options.allowsUserInteraction {
+                    presentDiskResizeError(error)
+                }
                 state = .stopped(error)
                 throw error
             }
@@ -257,11 +267,16 @@ public final class VMController: ObservableObject {
     /// asking the conflict handler how to proceed if so.
     ///
     /// - Returns: `true` if startup should continue, or `false` if the user chose to cancel the launch.
-    private func resolveMACAddressConflictsIfNeeded() async -> Bool {
-        guard let handler = macAddressConflictHandler else { return true }
-
+    private func resolveMACAddressConflictsIfNeeded() async throws -> Bool {
         let conflicts = library.macAddressConflicts(for: virtualMachineModel)
         guard !conflicts.isEmpty else { return true }
+
+        guard options.allowsUserInteraction else {
+            let addresses = conflicts.map(\.macAddress).sorted().joined(separator: ", ")
+            throw Failure("Can't start “\(name)” non-interactively because its network interfaces have conflicting MAC addresses: \(addresses).")
+        }
+
+        guard let handler = macAddressConflictHandler else { return true }
 
         switch await handler(conflicts) {
         case .cancel:
@@ -303,7 +318,7 @@ public final class VMController: ObservableObject {
         case .downloading, .installing:
             await waitForGuestDiskImageReady()
         case .installFailed(let error):
-            runGuestDiskImageErrorAlert(error: error)
+            handleGuestDiskImageError(error)
         }
     }
 
@@ -317,13 +332,22 @@ public final class VMController: ObservableObject {
                 return
             case .installFailed(let error):
                 logger.error("Guest disk image install failed - \(error, privacy: .public)")
-                return runGuestDiskImageErrorAlert(error: error)
+                return handleGuestDiskImageError(error)
             case .downloading:
                 logger.debug("Guest disk image is downloading...")
             case .installing:
                 logger.debug("Guest disk image is installing...")
             }
         }
+    }
+
+    private func handleGuestDiskImageError(_ error: Error) {
+        guard options.allowsUserInteraction else {
+            logger.error("Continuing non-interactive startup without the guest app disk image: \(error, privacy: .public)")
+            return
+        }
+
+        runGuestDiskImageErrorAlert(error: error)
     }
 
     private func runGuestDiskImageErrorAlert(error: Error) {

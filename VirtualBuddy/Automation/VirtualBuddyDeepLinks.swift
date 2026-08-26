@@ -17,11 +17,20 @@ struct StopVMParameters: Codable {
     var name: String
 }
 
+struct RestartVMParameters: Codable {
+    var name: String
+    var force: Bool
+}
+
 enum DeepLinkAction  {
     case library
+    case authorize
     case open(OpenVMParameters)
     case boot(BootVMParameters)
     case stop(StopVMParameters)
+    case forceStop(StopVMParameters)
+    case reconnectNetwork(StopVMParameters)
+    case restart(RestartVMParameters)
 }
 
 extension DeepLinkAction {
@@ -36,6 +45,8 @@ extension DeepLinkAction {
         switch host {
         case "library":
             self = .library
+        case "authorize":
+            self = .authorize
         case "open":
             let params = try Self.decodeParameters(OpenVMParameters.self, from: components)
             self = .open(params)
@@ -45,6 +56,15 @@ extension DeepLinkAction {
         case "stop":
             let params = try Self.decodeParameters(StopVMParameters.self, from: components)
             self = .stop(params)
+        case "force-stop":
+            let params = try Self.decodeParameters(StopVMParameters.self, from: components)
+            self = .forceStop(params)
+        case "reconnect-network":
+            let params = try Self.decodeParameters(StopVMParameters.self, from: components)
+            self = .reconnectNetwork(params)
+        case "restart":
+            let params = try Self.decodeParameters(RestartVMParameters.self, from: components)
+            self = .restart(params)
         default:
             throw Failure("Unrecognized URL action \"\(host)\"")
         }
