@@ -57,7 +57,15 @@ final class DeepLinkHandler {
     private(set) lazy var sentinel = DeepLinkSentinel(
         authUI: DeepLinkAuthUIPresenter(),
         authStore: KeychainDeepLinkAuthStore(namespace: namespace, keyID: keyID),
-        managementStore: UserDefaultsDeepLinkManagementStore()
+        managementStore: UserDefaultsDeepLinkManagementStore(),
+        responseHandler: { [weak self] url in
+            guard let self else {
+                throw Failure("Deep-link handler is unavailable.")
+            }
+
+            let action = try DeepLinkAction(url)
+            return try await self.runner.runWithResponse(action)
+        }
     )
 
     func actions() -> AsyncCompactMapSequence<AsyncStream<URL>, DeepLinkAction> {
@@ -108,11 +116,20 @@ final class DeepLinkHandler {
 
         func run(_ action: DeepLinkAction) async {
             do {
-                switch action {
+                _ = try await runWithResponse(action)
+            } catch {
+                logger.error("Deep link action failed: \(error, privacy: .public)")
+            }
+        }
+
+        func runWithResponse(_ action: DeepLinkAction) async throws -> String {
+            switch action {
                 case .library:
                     NotificationCenter.default.post(name: .openVirtualBuddyLibraryWindow, object: action)
                 case .authorize:
                     break
+                case .list:
+                    return try virtualMachineListJSON()
                 case .open(let params):
                     try openVM(named: params.name, options: nil)
                 case .boot(let params):
@@ -132,9 +149,21 @@ final class DeepLinkHandler {
                     }
                     try await forceRestartVM(named: params.name)
                 }
-            } catch {
-                logger.error("Deep link action failed: \(error, privacy: .public)")
+
+            return ""
+        }
+
+        private func virtualMachineListJSON() throws -> String {
+            let names = library.virtualMachines
+                .map(\.name)
+                .sorted { $0.localizedCaseInsensitiveCompare($1) == .orderedAscending }
+            let data = try JSONEncoder().encode(names)
+
+            guard let json = String(data: data, encoding: .utf8) else {
+                throw Failure("Failed to encode the virtual machine list.")
             }
+
+            return json
         }
 
         func openVM(named name: String, options: VMSessionOptions?) throws {

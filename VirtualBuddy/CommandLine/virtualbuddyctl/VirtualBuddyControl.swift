@@ -1,5 +1,6 @@
 import AppKit
 import ArgumentParser
+import DeepLinkSecurity
 import Foundation
 
 struct VirtualBuddyControl: AsyncParsableCommand {
@@ -8,6 +9,7 @@ struct VirtualBuddyControl: AsyncParsableCommand {
         abstract: "Controls VirtualBuddy virtual machines through authenticated automation.",
         subcommands: [
             Authorize.self,
+            List.self,
             Boot.self,
             Stop.self,
             ForceStop.self,
@@ -27,7 +29,30 @@ private extension VirtualBuddyControl {
         var dryRun = false
 
         func run() async throws {
-            try VirtualBuddyAutomationDispatcher.dispatch(action: "authorize", dryRun: dryRun)
+            try VirtualBuddyAutomationDispatcher.dispatch(
+                action: "authorize",
+                expectsResponse: true,
+                dryRun: dryRun
+            )
+        }
+    }
+
+    struct List: AsyncParsableCommand {
+        static let configuration = CommandConfiguration(
+            abstract: "Lists virtual machines as a JSON array of names."
+        )
+
+        @Flag(help: "Print the automation URL without opening it.")
+        var dryRun = false
+
+        func run() async throws {
+            if let response = try VirtualBuddyAutomationDispatcher.dispatch(
+                action: "list",
+                expectsResponse: true,
+                dryRun: dryRun
+            ) {
+                print(response)
+            }
         }
     }
 
@@ -124,13 +149,17 @@ private extension VirtualBuddyControl {
 
 private enum VirtualBuddyAutomationDispatcher {
     private static let eventTimeout: TimeInterval = 10
+    private static let responseTimeout: TimeInterval = 60
+    private static let authorizationTimeout: TimeInterval = 5 * 60
 
+    @discardableResult
     static func dispatch(
         action: String,
         vmName: String? = nil,
         additionalQueryItems: [URLQueryItem] = [],
+        expectsResponse: Bool = false,
         dryRun: Bool
-    ) throws {
+    ) throws -> String? {
         var components = URLComponents()
         components.scheme = "virtualbuddy"
         components.host = action
@@ -143,7 +172,7 @@ private enum VirtualBuddyAutomationDispatcher {
 
         if dryRun {
             print(url.absoluteString)
-            return
+            return nil
         }
 
         guard let bundleIdentifier = Bundle.main.bundleIdentifier else {
@@ -163,6 +192,33 @@ private enum VirtualBuddyAutomationDispatcher {
             forKeyword: AEKeyword(keyDirectObject)
         )
 
-        _ = try event.sendEvent(options: [.waitForReply, .canInteract], timeout: eventTimeout)
+        if expectsResponse {
+            event.setParam(
+                NSAppleEventDescriptor(boolean: true),
+                forKeyword: DeepLinkAppleEventProtocol.responseRequestedKeyword
+            )
+        }
+
+        let timeout = action == "authorize" ? authorizationTimeout : (expectsResponse ? responseTimeout : eventTimeout)
+        let reply = try event.sendEvent(
+            options: [.waitForReply, .canInteract],
+            timeout: timeout
+        )
+
+        if let errorNumber = reply.paramDescriptor(forKeyword: AEKeyword(keyErrorNumber))?.int32Value,
+           errorNumber != 0
+        {
+            let message = reply.paramDescriptor(forKeyword: AEKeyword(keyErrorString))?.stringValue
+                ?? "VirtualBuddy automation failed with error \(errorNumber)."
+            throw ValidationError(message)
+        }
+
+        guard expectsResponse else { return nil }
+
+        guard let response = reply.paramDescriptor(forKeyword: AEKeyword(keyDirectObject))?.stringValue else {
+            throw ValidationError("VirtualBuddy returned an empty response.")
+        }
+
+        return response
     }
 }

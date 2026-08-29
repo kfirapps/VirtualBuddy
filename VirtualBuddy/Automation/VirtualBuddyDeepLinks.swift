@@ -25,6 +25,7 @@ struct RestartVMParameters: Codable {
 enum DeepLinkAction  {
     case library
     case authorize
+    case list
     case open(OpenVMParameters)
     case boot(BootVMParameters)
     case stop(StopVMParameters)
@@ -47,6 +48,8 @@ extension DeepLinkAction {
             self = .library
         case "authorize":
             self = .authorize
+        case "list":
+            self = .list
         case "open":
             let params = try Self.decodeParameters(OpenVMParameters.self, from: components)
             self = .open(params)
