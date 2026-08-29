@@ -225,9 +225,11 @@ private struct VirtualMachineGuestActions: View {
 
             VirtualMachineNetworkCommands(observer: observer)
 
+            #if canImport(AccessoryAccess)
             if #available(macOS 27.0, *) {
                 VirtualMachineUSBCommands(observer: observer)
             }
+            #endif
         }
     }
 
@@ -334,6 +336,7 @@ private struct VirtualMachineNetworkCommands: View {
     }
 }
 
+#if canImport(AccessoryAccess)
 @available(macOS 27.0, *)
 private struct VirtualMachineUSBCommands: View {
     @ObservedObject var observer: WeakVMControllerObserver
@@ -416,3 +419,4 @@ private struct VirtualMachineUSBCommands: View {
         )
     }
 }
+#endif

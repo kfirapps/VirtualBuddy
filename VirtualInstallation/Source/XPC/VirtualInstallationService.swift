@@ -5,7 +5,7 @@ import os
 @_spi(VirtualInstallationService) public final class VirtualInstallationService: NSObject, VirtualInstallationServiceProtocol, @unchecked Sendable {
     private let logger = Logger(subsystem: kVirtualInstallationSubsystem, category: String(describing: VirtualInstallationService.self))
     
-    weak let clientConnection: NSXPCConnection!
+    weak var clientConnection: NSXPCConnection!
 
     public init(clientConnection: NSXPCConnection) {
         self.clientConnection = clientConnection

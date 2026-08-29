@@ -25,6 +25,7 @@ public final class VMInstance: NSObject, ObservableObject {
 
     private var networkAttachmentHelper: VMNetworkAttachmentHelper?
 
+    #if canImport(AccessoryAccess)
     private var usbDeviceControllerStorage: AnyObject?
 
     @available(macOS 27.0, *)
@@ -32,6 +33,7 @@ public final class VMInstance: NSObject, ObservableObject {
         get { usbDeviceControllerStorage as? VMUSBDeviceController }
         set { usbDeviceControllerStorage = newValue }
     }
+    #endif
     
     var virtualMachine: VZVirtualMachine {
         get throws {
@@ -280,11 +282,13 @@ public final class VMInstance: NSObject, ObservableObject {
         switch configuration.systemType {
         case .mac:
             let macOptions = VZMacOSVirtualMachineStartOptions(options: options)
+            #if canImport(AccessoryAccess)
             if #available(macOS 27.0, *),
                let provisioning = MacOSVirtualMachineConfigurationHelper.createProvisioningOptions(for: virtualMachineModel)
             {
                 try macOptions.setGuestProvisioning(provisioning)
             }
+            #endif
             startOptions = macOptions
             isRecoveryBoot = macOptions.startUpFromMacOSRecovery
         case .linux:
@@ -551,6 +555,7 @@ public final class VMInstance: NSObject, ObservableObject {
     }
 
     private func startUSBDeviceMonitoring(for virtualMachine: VZVirtualMachine) {
+        #if canImport(AccessoryAccess)
         guard #available(macOS 27.0, *) else { return }
 
         usbDeviceController?.stop()
@@ -562,13 +567,16 @@ public final class VMInstance: NSObject, ObservableObject {
         )
         usbDeviceController = controller
         controller.start()
+        #endif
     }
 
     private func stopUSBDeviceMonitoring() {
+        #if canImport(AccessoryAccess)
         guard #available(macOS 27.0, *) else { return }
 
         usbDeviceController?.stop()
         usbDeviceController = nil
+        #endif
     }
     
 }

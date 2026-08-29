@@ -1,3 +1,4 @@
+#if canImport(AccessoryAccess)
 import AccessoryAccess
 import Foundation
 import Observation
@@ -273,3 +274,4 @@ public final class VMUSBDeviceController {
         update(&devices[index])
     }
 }
+#endif
