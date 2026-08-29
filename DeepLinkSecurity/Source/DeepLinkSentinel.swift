@@ -56,8 +56,16 @@ public final class DeepLinkSentinel: ObservableObject {
             return
         }
 
+        let client: DeepLinkClient
+        do {
+            client = try DeepLinkClient(auditTokenDescriptor: tokenDescriptor)
+        } catch {
+            logger.error("Failed to get client information: \(error, privacy: .public)")
+            return
+        }
+
         Task {
-            await authenticate(descriptor: tokenDescriptor, url: url)
+            await authenticate(client: client, url: url)
         }
     }
 
@@ -92,59 +100,53 @@ public final class DeepLinkSentinel: ObservableObject {
         await storeDescriptor(descriptor, with: result)
     }
 
-    private func authenticate(descriptor: NSAppleEventDescriptor, url: URL) async {
+    private func authenticate(client: DeepLinkClient, url: URL) async {
+        let clientDescriptor = DeepLinkClientDescriptor(client: client)
+
         do {
-            let client = try DeepLinkClient(auditTokenDescriptor: descriptor)
-
-            let clientDescriptor = DeepLinkClientDescriptor(client: client)
-
-            do {
-                /// Store an initial entry for the client descriptor if it doesn't exist yet.
-                let descriptorExists = await managementStore.hasDescriptor(with: clientDescriptor.id)
-                if !descriptorExists {
-                    try await managementStore.insert(clientDescriptor)
-                }
-            } catch {
-                logger.warning("Failed to store management descriptor before auth: \(error, privacy: .public)")
+            /// Store an initial entry for the client descriptor if it doesn't exist yet.
+            let descriptorExists = await managementStore.hasDescriptor(with: clientDescriptor.id)
+            if !descriptorExists {
+                try await managementStore.insert(clientDescriptor)
             }
+        } catch {
+            logger.warning("Failed to store management descriptor before auth: \(error, privacy: .public)")
+        }
 
-            let request = OpenDeepLinkRequest(url: url, client: clientDescriptor)
+        let request = OpenDeepLinkRequest(url: url, client: clientDescriptor)
 
-            do {
-                var authorization = await existingAuthorization(for: client)
+        do {
+            var authorization = await existingAuthorization(for: client)
 
-                switch authorization {
-                case .undetermined:
-                    logger.debug("No existing authorization for \(client.designatedRequirement), prompting")
+            switch authorization {
+            case .undetermined:
+                logger.debug("No existing authorization for \(client.designatedRequirement), prompting")
 
-                    authorization = try await authUI.presentDeepLinkAuth(for: request)
+                authorization = try await authUI.presentDeepLinkAuth(for: request)
 
-                    guard authorization != .undetermined else {
-                        logger.warning("Auth UI ended with undetermined authorization, denying current request without modifying auth store")
-                        return
-                    }
-
-                    await setAuthorization(authorization, for: client, descriptor: clientDescriptor)
-                case .authorized:
-                    logger.debug("Got existing client authorization for \(client.designatedRequirement)")
-                case .denied:
-                    logger.warning("Denying open URL: client authorization denied for \(client.designatedRequirement)")
+                guard authorization != .undetermined else {
+                    logger.warning("Auth UI ended with undetermined authorization, denying current request without modifying auth store")
                     return
                 }
 
-                /// Just being extra paranoid here.
-                guard authorization != .denied else { return }
+                await setAuthorization(authorization, for: client, descriptor: clientDescriptor)
+            case .authorized:
+                logger.debug("Got existing client authorization for \(client.designatedRequirement)")
+            case .denied:
+                logger.warning("Denying open URL: client authorization denied for \(client.designatedRequirement)")
+                return
+            }
 
-                logger.notice("Successfully authenticated deep link request for opening \(url)")
+            /// Just being extra paranoid here.
+            guard authorization != .denied else { return }
 
-                await MainActor.run {
-                    onOpenURL(url)
-                }
-            } catch {
-                logger.error("Deep link authentication failed: \(error, privacy: .public)")
+            logger.notice("Successfully authenticated deep link request for opening \(url)")
+
+            await MainActor.run {
+                onOpenURL(url)
             }
         } catch {
-            logger.error("Failed to get client information: \(error, privacy: .public)")
+            logger.error("Deep link authentication failed: \(error, privacy: .public)")
         }
     }
 

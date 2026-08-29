@@ -163,6 +163,6 @@ private enum VirtualBuddyAutomationDispatcher {
             forKeyword: AEKeyword(keyDirectObject)
         )
 
-        _ = try event.sendEvent(options: [.noReply, .canInteract], timeout: eventTimeout)
+        _ = try event.sendEvent(options: [.waitForReply, .canInteract], timeout: eventTimeout)
     }
 }
